@@ -226,6 +226,13 @@ ClearPass Upload** (labelled **Force Linux Upload** for Linux SSH targets).
 Each asks for confirmation before it runs. The menu also has a one-off **Debug
 logging (this run)** checkbox that applies to whichever action you then click.
 
+> **Warning: Force Cert Issue can lock you out.** Let's Encrypt allows only 5
+> certificates for the same set of domain names every 7 days. The limit cannot be
+> reset or overridden; capacity returns at one certificate every 34 hours. RSA and
+> ECDSA certificates each count as one. Other certificate authorities set their own
+> limits. If a certificate was issued but did not reach its target, use the upload
+> action instead. See [Let's Encrypt rate limits](https://letsencrypt.org/docs/rate-limits/).
+
 | Button | Action |
 |---|---|
 | **Edit** | Modify server credentials, DNS provider, and ACME settings — also where **Delete** now lives (see [Editing and deleting](#editing-and-deleting)) |
