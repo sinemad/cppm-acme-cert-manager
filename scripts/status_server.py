@@ -2199,6 +2199,7 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,
 .action-menu{display:none;position:fixed;z-index:30;min-width:13rem;padding:0.3rem;background:var(--card);border:1px solid var(--border2);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.35);text-align:left}
 .action-item{display:block;width:100%;padding:0.45rem 0.6rem;background:none;border:none;border-radius:0.3rem;color:var(--warn);font-size:0.78rem;font-weight:500;text-align:left;white-space:nowrap;cursor:pointer}
 .action-item:hover{background:rgba(245,158,11,.12)}
+.action-note{padding:0 0.6rem 0.4rem;font-size:0.7rem;color:var(--muted)}
 .action-debug{display:flex;align-items:center;gap:0.4rem;margin-top:0.3rem;padding:0.5rem 0.6rem 0.25rem;border-top:1px solid var(--border);font-size:0.78rem;color:var(--text);cursor:pointer}
 .big-val{font-size:1.6rem;font-weight:700;color:var(--accent);line-height:1}
 .sub-val{font-size:0.78rem;color:var(--muted);margin-top:0.2rem;margin-bottom:0.85rem}
@@ -3146,8 +3147,9 @@ def _settings_list_page(servers: list, username: str,
                 f"Force-issue new ACME certificates for {raw_label}?\n\n"
                 "Only use this to recover from a failed renewal. "
                 "Normal renewals happen automatically and do not require this button.\n\n"
-                "Warning: this counts against your ACME CA rate limit "
-                "(Let\u2019s Encrypt allows 5 duplicate certificates per week). "
+                "WARNING: you can be locked out. Let\u2019s Encrypt allows only 5 certificates "
+                "for the same domain every 7 days, and the limit cannot be reset. "
+                "RSA and ECDSA certificates each count as one. "
                 "Use Force Upload instead if certs are already issued and just need to be re-uploaded."
             )
             upload_confirm = _confirm_attr(
@@ -3166,6 +3168,7 @@ def _settings_list_page(servers: list, username: str,
                 f' onsubmit="{run_confirm}">'
                 f'<input type="hidden" name="debug" id="run-debug-{sid}" value="0">'
                 f'<button type="submit" class="action-item">&#9654; Force Cert Issue</button>'
+                f'<div class="action-note">Rate limited: repeat use can lock you out</div>'
                 f'</form>'
                 f'<form method="POST" action="/settings/upload/{sid}" id="upload-form-{sid}"'
                 f' onsubmit="{upload_confirm}">'
@@ -3240,6 +3243,12 @@ window.addEventListener('resize', closeActionMenus);
     The <strong style="color:var(--warn)">Manual</strong> menu holds overrides (Force Cert Issue, Force Upload) —
     only use them when troubleshooting a failed renewal or upload.
   </p>
+  <div role="note" style="font-size:0.78rem;margin-bottom:0.8rem;padding:0.6rem 0.85rem;border-radius:0.4rem;background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.35)">
+    <strong style="color:var(--warn)">&#9888; Force Cert Issue can lock you out.</strong>
+    Let&rsquo;s Encrypt allows only 5 certificates for the same domain every 7 days, and the limit cannot be reset.
+    RSA and ECDSA each count as one. Other certificate authorities set their own limits.
+    If a certificate was issued but did not reach its target, use <strong>Force Upload</strong> instead.
+  </div>
   <div class="card" style="overflow-x:auto">
     <table class="settings-table" style="min-width:55rem">
       <thead><tr>
