@@ -8,11 +8,12 @@ published, no further DNS writes are needed for later issuance or renewal of
 that FQDN -- the only credential that stays sensitive afterward is the ACME
 account key, not DNS write access.
 
-Status: the draft is not ratified, and as of this writing no CA this project
-currently supports (see `_CA_CAPABLE` below) has confirmed production support.
+Written against draft -04. Status: the draft is not ratified, no CA this
+project supports (see `_CA_CAPABLE` below) accepts the -04 record format, and
+neither does Lego (through v5.9.0 it still writes the -01 `accounturi` form).
 Nothing in this file is wired into issuance/renewal (see lego_provider.py) --
-this is read-only scaffolding so that work isn't starting from zero once a CA
-here actually ships it. See docs/09-dns-persist-01-draft.md.
+this is scaffolding so that work isn't starting from zero once a CA and Lego
+both ship it. See docs/09-dns-persist-01-draft.md.
 
 Record-sharing note: per the draft, a record published WITHOUT
 `policy=wildcard` authorizes only the exact FQDN it's published under -- one
@@ -24,15 +25,14 @@ natural unit for a persist record is (CA, ACME account, zone), not
 (server) -- worth keeping in mind for the eventual servers.json schema, which
 isn't designed yet.
 
-The `accounturi` TXT field is a hash keyed partly on the domain the record
-is published under (see compute_account_hash_uri), not the FQDN being
-issued for -- the draft confirms this hash does not vary per requested
-subdomain, so the one-record-per-zone sharing model above still holds.
+The `accountdigest` TXT parameter is a hash keyed partly on the domain the
+record is published under (see compute_account_digest), not the FQDN being
+issued for, so the one-record-per-zone sharing model above still holds.
 
-NOTE ON DRAFT CHURN: the record format has already changed materially once
--- `accounturi` was a plain ACME account URI through draft -01, and is now
-a cryptographic hash (see compute_account_hash_uri's docstring). The draft
-is actively being revised; re-check
+NOTE ON DRAFT CHURN: the record format has changed incompatibly twice:
+plain `accounturi` (-00/-01), hashed `accounturi` with a CA-supplied prefix
+(-02/-03), then `accountdigest` (-04). A -04 CA must reject any record that
+contains `accounturi`. Re-check
 https://ietf-wg-acme.github.io/draft-ietf-acme-dns-persist/draft-ietf-acme-dns-persist.html
 (the continuously-updated "latest" rendering) before trusting anything in
 this file against the current spec.
@@ -49,8 +49,8 @@ import os
 # CA has confirmed, documented production support for DNS-PERSIST-01 -- not
 # on a forum claim. This is the single place that decision should be recorded.
 _CA_CAPABLE: dict[str, bool] = {
-    "letsencrypt":      False,  # production: not yet (phased rollout, status unconfirmed)
-    "letsencrypt_test": False,  # staging: known accounturi bugs reported 2026-07
+    "letsencrypt":      False,  # production: not confirmed
+    "letsencrypt_test": False,  # staging: no -04 support (Boulder source is on -01)
     "zerossl":          False,  # no public statement found
 }
 
@@ -83,10 +83,9 @@ def read_account_uri(lego_path: str, acme_server_host: str, email: str) -> str |
     The URI lives at .registration.uri in that file (go-acme/lego
     cmd/account.go + registration/registar.go).
 
-    NOTE: the plain URI this returns is one input to compute_account_hash_uri
-    (the `account_url` parameter), not the final `accounturi` TXT field value
-    -- the current draft hashes it together with the account key thumbprint
-    and the record's domain. Don't publish this return value directly.
+    NOTE: the plain URI this returns is one input to compute_account_digest
+    (the `account_url` parameter). Don't publish it in the TXT record: -04
+    has no `accounturi` parameter and requires CAs to reject records with one.
     """
     userid = email or "noemail@example.com"
     account_file = os.path.join(lego_path, "accounts", acme_server_host, userid, "account.json")
@@ -99,73 +98,71 @@ def read_account_uri(lego_path: str, acme_server_host: str, email: str) -> str |
     return registration.get("uri") or None
 
 
-def compute_account_hash_uri(
-    account_hash_prefix: str,
+def compute_account_digest(
     domain_name: str,
     account_key_thumbprint: str,
     account_url: str,
-    hash_alg: str = "sha-256",
 ) -> str:
-    """Build the `accounturi` value's current (post -01) hashed form:
+    """Build the `accountdigest` parameter value (draft -04):
 
-        <accountHashPrefix><hash-alg>/<base64url hash, no padding>
+        sha-256/<base64url digest, no padding>
 
-    digest = H(len(domain_name) || domain_name || account_key_thumbprint || account_url)
+    digest = SHA-256(len(domain_name) || domain_name || thumbprint || account_url)
 
-    where `len(domain_name)` is a single length-prefix octet and H is the
-    hash named by `hash_alg` ("sha-256" is the only one CAs are required to
-    support, and the only one implemented here).
-
-    IMPORTANT -- this superseded a *plain* account URI used in
-    draft-ietf-acme-dns-persist-01 and earlier; don't reintroduce that form.
+    where `len(domain_name)` is a single length-prefix octet. "sha-256" is the
+    only algorithm CAs are required to support, and the only one implemented.
 
     `domain_name` is the FQDN the `_validation-persist` record is published
     under -- e.g. a zone's apex when sharing one record across the zone via
-    `policy=wildcard` -- NOT the FQDN being requested for a cert; the draft
-    confirms the hash does not vary per requested subdomain because of this.
-    Per the draft, a client may instead pass "*" for a hash that doesn't
-    depend on any domain and can be reused across zones.
+    `policy=wildcard` -- NOT the FQDN being requested for a cert. It is
+    normalized as the draft requires (ASCII lowercase, trailing dot removed);
+    internationalized names must already be A-labels. Passing "*" gives a
+    value that doesn't depend on any domain and can be reused across zones,
+    at the cost of letting observers correlate those domains.
 
-    `account_hash_prefix` comes from the CA's own ACME directory metadata
-    (its `accountHashPrefix` field) -- don't guess or hardcode a CA's value.
+    `account_key_thumbprint` is the ACME account key's RFC 7638 SHA-256 JWK
+    thumbprint (43 base64url characters). This is NOT present in Lego's
+    account.json (see read_account_uri) -- computing it from the account's
+    private key is not implemented here yet. A key rollover can invalidate
+    published records, since CAs need not accept digests of prior keys.
 
-    `account_key_thumbprint` is the ACME account key's RFC 7638 JWK
-    thumbprint. This is NOT present in Lego's account.json (see
-    read_account_uri) -- computing it from the account's private key is not
-    implemented here yet, since no CA this tool supports can accept this
-    record today; revisit once one does.
+    Raises ValueError (or UnicodeError, its subclass) on unusable input.
     """
-    if hash_alg != "sha-256":
-        raise ValueError(f"unsupported hash-alg {hash_alg!r} -- only 'sha-256' is implemented")
-    domain_bytes = domain_name.encode("ascii")
-    if len(domain_bytes) > 255:
-        raise ValueError("domain_name must fit in a one-octet length prefix (<=255 bytes)")
+    # bytes.lower() folds ASCII only; encoding first rejects non-ASCII names.
+    domain_bytes = domain_name.encode("ascii").lower().removesuffix(b".")
+    if not 1 <= len(domain_bytes) <= 253:
+        raise ValueError("domain_name must be 1-253 octets")
+    if len(account_key_thumbprint) != 43:
+        raise ValueError("account_key_thumbprint must be 43 base64url characters")
     digest_input = (
         bytes([len(domain_bytes)]) + domain_bytes
         + account_key_thumbprint.encode("ascii")
-        + account_url.encode("utf-8")
+        + account_url.encode("ascii")
     )
     digest = hashlib.sha256(digest_input).digest()
     b64 = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-    return f"{account_hash_prefix}{hash_alg}/{b64}"
+    return f"sha-256/{b64}"
 
 
 def build_persist_txt_value(
     issuer_domain: str,
-    account_hashed_uri: str,
+    account_digest: str,
     wildcard: bool = False,
     persist_until: int | None = None,
 ) -> str:
-    """Assemble a `_validation-persist` TXT record value: "<issuer-domain>
-    ;accounturi=<hashed-uri>[;policy=wildcard][;persistUntil=<unix-seconds>]".
+    """Assemble a `_validation-persist` TXT record value (draft -04):
 
-    `account_hashed_uri` is the output of compute_account_hash_uri() --
-    passing a plain ACME account URI here matches the superseded -01 draft
-    form, not the current one.
+        <issuer-domain>; accountdigest=<digest>[; policy=wildcard][; persistUntil=<unix-seconds>]
+
+    `issuer_domain` must be exactly one of the CA's `issuerDomainNames` (CAs
+    compare it without case folding or trailing-dot removal).
+    `account_digest` is the output of compute_account_digest().
     """
-    parts = [f"{issuer_domain};accounturi={account_hashed_uri}"]
+    parts = [issuer_domain, f"accountdigest={account_digest}"]
     if wildcard:
         parts.append("policy=wildcard")
     if persist_until is not None:
+        if not 0 <= persist_until <= 2**63 - 1:
+            raise ValueError("persist_until must be between 0 and 2^63-1")
         parts.append(f"persistUntil={persist_until}")
-    return ";".join(parts)
+    return "; ".join(parts)

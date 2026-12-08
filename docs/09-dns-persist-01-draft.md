@@ -6,43 +6,33 @@
 and renews using DNS-01, exactly as before. This document and
 `scripts/dns_persist01.py` exist to track an IETF-draft ACME challenge type
 that may eventually let this tool avoid keeping a live DNS-API credential
-around for renewals — but it isn't usable yet, for two independent reasons:
+around for renewals — but it isn't usable yet. Checked **2026-12-08** against
+**draft -04**:
 
-1. The standard itself is a draft, not a ratified RFC —
-   [draft-ietf-acme-dns-persist](https://datatracker.ietf.org/doc/draft-ietf-acme-dns-persist/)
-   ([working-group HTML rendering](https://ietf-wg-acme.github.io/draft-ietf-acme-dns-persist/draft-ietf-acme-dns-persist.html)
-   — rendered as `draft-ietf-acme-dns-persist-latest`, dated **7 October
-   2026**, expiring 10 April 2027; kept continuously up to date as the
-   draft is revised, so **re-check this link often** rather than trusting
-   anything summarized here against a future revision — the record format
-   has already changed materially once, see below).
-2. No CA this tool currently supports (Let's Encrypt, ZeroSSL) has
-   confirmed *production* support. Let's Encrypt has it in **staging only**,
-   and staging is currently stuck on an older draft revision than clients
-   expect: staging implements **draft 00**, which has no `accounturi` field
-   at all, while Lego (and the current working-group draft) require it per
-   **draft 01**. Clients built against draft 01 fail against staging with
-   `dnspersist01: missing accounturi in challenge object` — tracked as
-   [Boulder issue #8708](https://github.com/letsencrypt/boulder/issues/8708)
-   (confirmed via the
-   [community.letsencrypt.org thread](https://community.letsencrypt.org/t/missing-accounturi-field-in-le-dns-persist-01-challenges/246486),
-   checked 2026-10-16). A separate thread
-   ([deployment status and timeline](https://community.letsencrypt.org/t/dns-persist-01-deployment-status-and-timeline/246468/6))
-   has Let's Encrypt staff saying the spec is still changing and a wider
-   release might land in Q3 if open IETF issues resolve — no firm date. An
-   unconfirmed third-party post (Sept 16, 2026) claims the rollout has since
-   been frozen; I couldn't verify that against an official source, so treat
-   it as unconfirmed, not settled. Other CAs — Google Trust Services
-   (production, since September 2026) and reportedly DigiCert — aren't
-   options in this tool today.
-3. There's also an open design complaint worth tracking separately: checking
-   whether a `_validation-persist` record is even present currently requires
-   creating a full ACME order (to learn the CA's `issuerDomainNames`), which
-   wastes orders for a client that only wants to verify its DNS setup —
-   especially under short-lived authorization profiles. See
-   [the "DNS-PERSIST without spending an Order" thread](https://community.letsencrypt.org/t/dns-persist-01-challenge/245569/17).
-   Doesn't block anything here yet, but worth knowing before designing any
-   "verify my persist record" UX later.
+| Piece | State |
+|---|---|
+| Specification | [draft-ietf-acme-dns-persist](https://datatracker.ietf.org/doc/draft-ietf-acme-dns-persist/) -04, in Working Group Last Call. Not an RFC; no IESG review yet. |
+| Let's Encrypt | Production support not confirmed. Boulder implements **-01**; the update to -03 ([PR #9174](https://github.com/letsencrypt/boulder/pull/9174), [issue #9127](https://github.com/letsencrypt/boulder/issues/9127)) is still in review, and -03 is already superseded. |
+| ZeroSSL | No public statement found. |
+| Lego (the client this tool uses) | Has `dns-persist-01` since v5.0.0 (`--dns-persist`), but v5.6.0 (pinned here) and v5.9.0 (latest) still write the **-01** record with a plain `accounturi`. No `accountdigest` support. |
+| Other CAs | Google Trust Services reports production support for **-01** (plain `accounturi`). Not selectable in this tool today. |
+
+So both ends have to move: a CA that accepts -04, and a Lego release that
+produces it. The
+[working-group HTML rendering](https://ietf-wg-acme.github.io/draft-ietf-acme-dns-persist/draft-ietf-acme-dns-persist.html)
+tracks the latest text; **re-check it** rather than trusting this summary.
+
+The record format has changed incompatibly twice, with the same challenge
+name and no way to negotiate between them:
+
+| Revisions | Account binding in the record |
+|---|---|
+| -00, -01 | `accounturi=<plain account URL>` |
+| -02, -03 | `accounturi=<CA prefix>sha-256/<digest>` |
+| -04 | `accountdigest=sha-256/<digest>` |
+
+A -04 CA must reject any record containing `accounturi`. During a migration,
+separate TXT records (one per format) can sit at the same name.
 
 `scripts/dns_persist01.py`'s `_CA_CAPABLE` map tracks this per CA and starts
 with everything `False`. Revisit it before building anything user-facing.
@@ -55,38 +45,29 @@ record** that the CA reuses for all future issuance and renewal of that
 name — no further DNS writes needed afterward. The record lives at:
 
 ```
-_validation-persist.<fqdn>.  IN TXT  "<issuer-domain>;accounturi=<acme-account-uri>"
+_validation-persist.<fqdn>.  IN TXT  "<issuer-domain>; accountdigest=sha-256/<digest>"
 ```
 
-- `<issuer-domain>` — a literal token the CA itself publishes (not the ACME
-  directory URL — don't guess this per CA; wait for each one to document it).
-- `accounturi=` — **not a plain account URI.** As of the current draft (this
-  changed since draft -01, which earlier sources like the Trustico article
-  and Google Trust Services' published example still reflect), it's a
-  cryptographic hash that binds the ACME account to the domain:
+- `<issuer-domain>` — one of the CA's `issuerDomainNames`, matched exactly.
+  The CA must advertise these in its ACME directory `meta`, so a client can
+  learn them without creating an order.
+- `accountdigest=` — a hash that binds the ACME account to the domain without
+  publishing the account URL:
 
   ```
-  <accountHashPrefix><hash-alg>/<base64url hash, no padding>
   digest = SHA-256(len(domain_name) || domain_name || account_key_JWK_thumbprint || account_URL)
   ```
 
-  - `accountHashPrefix` and the hash algorithm (`sha-256` is the minimum
-    CAs must support) come from the CA's own ACME directory metadata —
-    don't hardcode a value.
-  - `domain_name` is the FQDN the record is published under (the record's
-    own apex, e.g. when sharing one record across a zone — see "Record
-    sharing" below), **not** the FQDN being requested for a cert. The draft
-    confirms the hash doesn't vary per requested subdomain because of this.
-    A client may instead use `*` for a hash reusable across domains.
-  - `account_key_JWK_thumbprint` is the ACME account key's RFC 7638
-    thumbprint — Lego doesn't store this directly (see below); computing it
-    isn't implemented yet in `dns_persist01.py`, since nothing can use it
-    today.
-  - `account_URL` is the plain ACME account URI — this is the one piece
-    Lego already gives us (see below), now just one input to the hash
-    rather than the record value itself.
+  encoded as unpadded base64url.
 
-  See `dns_persist01.compute_account_hash_uri()` for the implementation.
+  - `domain_name` is the FQDN the record is published under (lowercase,
+    A-labels, no trailing dot), **not** the FQDN being requested for a cert.
+    A client may instead use `*` for a value reusable across domains.
+  - `account_key_JWK_thumbprint` is the ACME account key's RFC 7638
+    thumbprint. Computing it isn't implemented yet.
+  - `account_URL` is the plain ACME account URI.
+
+  See `dns_persist01.compute_account_digest()` for the implementation.
 - `policy=wildcard` (optional) — extends the record's authorization beyond
   the exact FQDN. See "Record sharing" below.
 - `persistUntil=<unix-seconds>` (optional) — an expiry; the record must be
@@ -95,6 +76,9 @@ _validation-persist.<fqdn>.  IN TXT  "<issuer-domain>;accounturi=<acme-account-u
 Once DNS-01 stops being needed per-issuance, the thing worth protecting
 shifts from "the DNS API credential" to "the ACME account private key" —
 whoever holds that key can issue against the published record.
+
+**Account key rollover:** CAs are not required to accept a digest made with a
+previous account key, so changing the key can mean republishing every record.
 
 ## Where the plain account URI comes from (one input to the hash, not the final value)
 
@@ -119,19 +103,17 @@ not a guess: Lego already writes this to disk on every registration, at
 `dns_persist01.read_account_uri()` reads `.registration.uri` from that file.
 It's a pure read with no side effects — safe to call any time an account
 already exists, and returns `None` if one doesn't. Its result feeds into
-`compute_account_hash_uri()` as the `account_url` input; it is **not**
-itself a valid `accounturi` field value under the current draft.
+`compute_account_digest()` as the `account_url` input; it must **not** be
+published in the record itself.
 
 Still missing: the account key's RFC 7638 JWK thumbprint, the other input
-`compute_account_hash_uri()` needs. Lego's `account.json` doesn't store it —
+`compute_account_digest()` needs. Lego's `account.json` doesn't store it —
 it would have to be computed from the account's private key file (the
-`.key` PEM alongside `account.json`). Not implemented yet; see "What's
-intentionally not built yet" below.
+`.key` PEM alongside `account.json`).
 
 ## Record sharing — one record can cover a whole zone
 
-Confirmed against the IETF draft text itself (section 6.3), not a secondhand
-summary:
+Confirmed against the draft -04 text ("Scope of `policy=wildcard`"):
 
 - **Without `policy=wildcard`**, a record at `_validation-persist.<fqdn>`
   authorizes *only that exact FQDN*. Two servers on different hostnames in
@@ -158,7 +140,7 @@ eventual servers.json schema around once this becomes buildable.
 - No `_CA_ISSUER_DOMAIN` values — these must come from each CA's own
   documentation, not be inferred from their ACME directory URL.
 - No RFC 7638 JWK-thumbprint computation from the account's private key —
-  needed to actually compute `accounturi`'s hash; not written yet since
+  needed to actually compute `accountdigest`; not written yet since
   nothing can use it today.
 
 ## Related
@@ -173,9 +155,9 @@ eventual servers.json schema around once this becomes buildable.
 
 ## Revisit when
 
-A CA already selectable in this tool (`letsencrypt`, `zerossl`)
-publishes confirmed production support, or the draft is adopted as an RFC —
-whichever comes first. At that point, flip the relevant `_CA_CAPABLE` entry
+A CA already selectable in this tool (`letsencrypt`, `zerossl`) publishes
+confirmed production support for -04 or later **and** a Lego release writes
+the matching record. At that point, bump the pinned Lego version, flip the relevant `_CA_CAPABLE` entry
 in `scripts/dns_persist01.py` and design the actual user-facing feature
 (likely: a per-zone "Set up DNS-PERSIST-01" flow in the GUI that shows the
 exact record to publish, using `build_persist_txt_value()`).
