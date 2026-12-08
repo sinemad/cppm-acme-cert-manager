@@ -220,11 +220,11 @@ Navigate to **Servers** in the top navigation bar.
 
 ### Server list actions
 
-Each server row shows four actions. **Force Cert Issue** and **Force
-ClearPass Upload** are split buttons: clicking the main part of the button
-runs the action immediately (after a confirmation dialog); the small **▾**
-caret next to it opens a dropdown containing a one-off **Debug logging (this
-run)** checkbox.
+Each server row shows **Edit**, **Notifications** and a **Manual ▾** menu.
+The menu holds the two manual overrides, **Force Cert Issue** and **Force
+ClearPass Upload** (labelled **Force Linux Upload** for Linux SSH targets).
+Each asks for confirmation before it runs. The menu also has a one-off **Debug
+logging (this run)** checkbox that applies to whichever action you then click.
 
 | Button | Action |
 |---|---|
@@ -243,9 +243,8 @@ the wrong row while working through a list of servers.
 
 > Only one upload pipeline can run at a time. If a second upload is triggered while one is already in progress (e.g. a scheduled renewal happened to be uploading), the second request is queued and a WARN entry appears in the Activity Log.
 
-**Debug logging (this run)** — open the **▾** dropdown next to **Force Cert
-Issue** or **Force ClearPass Upload** and check the box before confirming the
-action. It sets `LOG_LEVEL=DEBUG` for that one triggered run only — it is
+**Debug logging (this run)** — open the **Manual ▾** menu and check the box
+before clicking **Force Cert Issue** or **Force ClearPass Upload**. It sets `LOG_LEVEL=DEBUG` for that one triggered run only — it is
 never saved or persisted, has no effect on scheduled/automatic renewals or
 uploads, and reverts to normal (`INFO`) logging the moment the run finishes.
 Use it when you need to see exactly what's happening on the wire — for

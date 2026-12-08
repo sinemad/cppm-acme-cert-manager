@@ -2196,6 +2196,10 @@ body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,
 .btn-danger:hover{background:rgba(239,68,68,.2)}
 .btn-warn{background:rgba(245,158,11,.1);color:var(--warn);border:1px solid rgba(245,158,11,.25)}
 .btn-warn:hover{background:rgba(245,158,11,.2)}
+.action-menu{display:none;position:fixed;z-index:30;min-width:13rem;padding:0.3rem;background:var(--card);border:1px solid var(--border2);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.35);text-align:left}
+.action-item{display:block;width:100%;padding:0.45rem 0.6rem;background:none;border:none;border-radius:0.3rem;color:var(--warn);font-size:0.78rem;font-weight:500;text-align:left;white-space:nowrap;cursor:pointer}
+.action-item:hover{background:rgba(245,158,11,.12)}
+.action-debug{display:flex;align-items:center;gap:0.4rem;margin-top:0.3rem;padding:0.5rem 0.6rem 0.25rem;border-top:1px solid var(--border);font-size:0.78rem;color:var(--text);cursor:pointer}
 .big-val{font-size:1.6rem;font-weight:700;color:var(--accent);line-height:1}
 .sub-val{font-size:0.78rem;color:var(--muted);margin-top:0.2rem;margin-bottom:0.85rem}
 .log-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:1.25rem;box-shadow:var(--shadow)}
@@ -2365,6 +2369,15 @@ def _esc(s: str) -> str:
     return (str(s)
             .replace("&", "&amp;").replace("<", "&lt;")
             .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _confirm_attr(message: str) -> str:
+    """Value for a double-quoted onsubmit="..." attribute that asks `message`.
+
+    json.dumps makes a valid JS string literal whatever the message contains;
+    _esc then makes it safe inside the HTML attribute. Pass raw (unescaped) text.
+    """
+    return _esc(f"return confirm({json.dumps(message)})")
 
 
 def _nav(username: str = "", active: str = "dashboard") -> str:
@@ -3125,62 +3138,42 @@ def _settings_list_page(servers: list, username: str,
                     f'style="color:var(--muted)">Profile: '
                     f'<span style="color:var(--accent)">{_esc(profile_id)}</span></a></div>'
                 )
-            run_btn = (
-                f'<div class="action-group" style="position:relative;display:inline-flex;flex-shrink:0">'
-                f'<form method="POST" action="/settings/run/{sid}" id="run-form-{sid}"'
-                f' style="display:inline-flex"'
-                f' onsubmit="return confirm('
-                f"'Force-issue new ACME certificates for {label}?\\n\\n"
-                f"Only use this to recover from a failed renewal. "
-                f"Normal renewals happen automatically and do not require this button.\\n\\n"
-                f"Warning: this counts against your ACME CA rate limit "
-                f"(Let\\u2019s Encrypt allows 5 duplicate certificates per week). "
-                f"Use Force Upload instead if certs are already issued and just need to be re-uploaded.')\">"
-                f'<input type="hidden" name="debug" id="run-debug-{sid}" value="0">'
-                f'<button type="submit" class="btn btn-warn" style="white-space:nowrap;border-top-right-radius:0;'
-                f'border-bottom-right-radius:0" title="Manual override — only needed if automatic renewal has failed">'
-                f'&#9654; Force Cert Issue</button>'
-                f'</form>'
-                f'<button type="button" class="btn btn-warn" style="white-space:nowrap;padding:0 0.5rem;'
-                f'border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid rgba(0,0,0,0.25)"'
-                f' onclick="toggleActionMenu(\'run-menu-{sid}\')" title="More options">&#9662;</button>'
-                f'<div id="run-menu-{sid}" class="action-menu" style="display:none;position:absolute;top:100%;'
-                f'right:0;margin-top:0.3rem;background:var(--card);border:1px solid var(--border2);'
-                f'border-radius:6px;padding:0.6rem 0.75rem;z-index:30;min-width:12rem;'
-                f'box-shadow:0 6px 18px rgba(0,0,0,0.35);text-align:left">'
-                f'<label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;cursor:pointer;'
-                f'white-space:normal;color:var(--text)" title="Enable verbose (DEBUG) logging for this run only — not persisted">'
-                f'<input type="checkbox" onchange="document.getElementById(\'run-debug-{sid}\').value = this.checked ? \'1\' : \'0\'">'
-                f' Debug logging (this run)</label>'
-                f'</div>'
-                f'</div>'
-            )
             is_linux_ssh = s.get("target_type") == "linux_ssh"
             upload_label = "Force Linux Upload" if is_linux_ssh else "Force ClearPass Upload"
             upload_dest = "the Linux server" if is_linux_ssh else "ClearPass"
-            upload_btn = (
-                f'<div class="action-group" style="position:relative;display:inline-flex;flex-shrink:0">'
-                f'<form method="POST" action="/settings/upload/{sid}" id="upload-form-{sid}"'
-                f' style="display:inline-flex"'
-                f' onsubmit="return confirm('
-                f"'Force-upload the current certificate for {label} to {upload_dest}?\\n\\n"
-                f"Only use this to recover from a failed upload. "
-                f"Normal uploads happen automatically after each renewal.')\">"
-                f'<input type="hidden" name="debug" id="upload-debug-{sid}" value="0">'
-                f'<button type="submit" class="btn btn-warn" style="white-space:nowrap;border-top-right-radius:0;'
-                f'border-bottom-right-radius:0" title="Manual override — only needed if automatic upload has failed">'
-                f'&#8679; {upload_label}</button>'
+            raw_label = str(s.get("label", ""))
+            run_confirm = _confirm_attr(
+                f"Force-issue new ACME certificates for {raw_label}?\n\n"
+                "Only use this to recover from a failed renewal. "
+                "Normal renewals happen automatically and do not require this button.\n\n"
+                "Warning: this counts against your ACME CA rate limit "
+                "(Let\u2019s Encrypt allows 5 duplicate certificates per week). "
+                "Use Force Upload instead if certs are already issued and just need to be re-uploaded."
+            )
+            upload_confirm = _confirm_attr(
+                f"Force-upload the current certificate for {raw_label} to {upload_dest}?\n\n"
+                "Only use this to recover from a failed upload. "
+                "Normal uploads happen automatically after each renewal."
+            )
+            manual_menu = (
+                f'<div class="action-group" style="flex-shrink:0">'
+                f'<button type="button" class="btn btn-warn" style="white-space:nowrap" aria-haspopup="true"'
+                f' onclick="toggleActionMenu(this, \'manual-menu-{sid}\')"'
+                f' title="Manual overrides — only needed if automatic renewal or upload has failed">'
+                f'Manual &#9662;</button>'
+                f'<div id="manual-menu-{sid}" class="action-menu">'
+                f'<form method="POST" action="/settings/run/{sid}" id="run-form-{sid}"'
+                f' onsubmit="{run_confirm}">'
+                f'<input type="hidden" name="debug" id="run-debug-{sid}" value="0">'
+                f'<button type="submit" class="action-item">&#9654; Force Cert Issue</button>'
                 f'</form>'
-                f'<button type="button" class="btn btn-warn" style="white-space:nowrap;padding:0 0.5rem;'
-                f'border-top-left-radius:0;border-bottom-left-radius:0;border-left:1px solid rgba(0,0,0,0.25)"'
-                f' onclick="toggleActionMenu(\'upload-menu-{sid}\')" title="More options">&#9662;</button>'
-                f'<div id="upload-menu-{sid}" class="action-menu" style="display:none;position:absolute;top:100%;'
-                f'right:0;margin-top:0.3rem;background:var(--card);border:1px solid var(--border2);'
-                f'border-radius:6px;padding:0.6rem 0.75rem;z-index:30;min-width:12rem;'
-                f'box-shadow:0 6px 18px rgba(0,0,0,0.35);text-align:left">'
-                f'<label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;cursor:pointer;'
-                f'white-space:normal;color:var(--text)" title="Enable verbose (DEBUG) logging for this run only — not persisted">'
-                f'<input type="checkbox" onchange="document.getElementById(\'upload-debug-{sid}\').value = this.checked ? \'1\' : \'0\'">'
+                f'<form method="POST" action="/settings/upload/{sid}" id="upload-form-{sid}"'
+                f' onsubmit="{upload_confirm}">'
+                f'<input type="hidden" name="debug" id="upload-debug-{sid}" value="0">'
+                f'<button type="submit" class="action-item">&#8679; {upload_label}</button>'
+                f'</form>'
+                f'<label class="action-debug" title="Enable verbose (DEBUG) logging for this run only — not persisted">'
+                f'<input type="checkbox" onchange="setActionDebug(\'{sid}\', this.checked)">'
                 f' Debug logging (this run)</label>'
                 f'</div>'
                 f'</div>'
@@ -3192,12 +3185,11 @@ def _settings_list_page(servers: list, username: str,
                 f'<td style="font-family:monospace;font-size:0.78rem;vertical-align:top">{domain}</td>'
                 f'<td style="vertical-align:top">{prov}</td>'
                 f'<td style="text-align:right;vertical-align:top">'
-                f'<div style="display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:0.4rem 0.5rem;row-gap:0.4rem">'
+                f'<div style="display:flex;justify-content:flex-end;align-items:center;gap:0.5rem">'
                 f'<a href="/settings/edit/{sid}" class="btn btn-ghost" style="flex-shrink:0;white-space:nowrap">Edit</a>'
                 f'<a href="/settings/notifications/{sid}" class="btn btn-ghost" style="flex-shrink:0;white-space:nowrap;padding-left:0.6rem;padding-right:0.6rem" title="Notifications">&#128276;</a>'
                 f'<span style="border-left:1px solid var(--border);display:inline-block;height:1.2em;vertical-align:middle;flex-shrink:0"></span>'
-                f'{run_btn}'
-                f'{upload_btn}'
+                f'{manual_menu}'
                 f'</div>'
                 f'</td>'
                 f'</tr>'
@@ -3206,16 +3198,34 @@ def _settings_list_page(servers: list, username: str,
     # JS uses raw string to avoid {{ }} escaping
     script = """
 <script>
-function toggleActionMenu(id) {
+function closeActionMenus() {
+  document.querySelectorAll('.action-menu').forEach(function(m) { m.style.display = 'none'; });
+}
+function toggleActionMenu(btn, id) {
   var menu = document.getElementById(id);
   var wasOpen = menu.style.display === 'block';
-  document.querySelectorAll('.action-menu').forEach(function(m) { m.style.display = 'none'; });
-  menu.style.display = wasOpen ? 'none' : 'block';
+  closeActionMenus();
+  if (wasOpen) return;
+  menu.style.display = 'block';
+  // position:fixed so the table card's overflow cannot clip the menu
+  var r = btn.getBoundingClientRect();
+  var top = r.bottom + 4;
+  if (top + menu.offsetHeight > window.innerHeight) top = r.top - menu.offsetHeight - 4;
+  menu.style.top = top + 'px';
+  menu.style.left = Math.max(8, r.right - menu.offsetWidth) + 'px';
+}
+function setActionDebug(sid, on) {
+  document.getElementById('run-debug-' + sid).value = on ? '1' : '0';
+  document.getElementById('upload-debug-' + sid).value = on ? '1' : '0';
 }
 document.addEventListener('click', function(ev) {
-  if (ev.target.closest('.action-group')) return;
-  document.querySelectorAll('.action-menu').forEach(function(m) { m.style.display = 'none'; });
+  if (!ev.target.closest('.action-group')) closeActionMenus();
 });
+document.addEventListener('keydown', function(ev) {
+  if (ev.key === 'Escape') closeActionMenus();
+});
+window.addEventListener('scroll', closeActionMenus, true);
+window.addEventListener('resize', closeActionMenus);
 </script>"""
 
     body = f"""
@@ -3227,8 +3237,8 @@ document.addEventListener('click', function(ev) {
   {flash_html}
   <p style="font-size:0.78rem;color:var(--muted);margin-bottom:0.6rem">
     Certificates are issued and uploaded to their target automatically on the renewal schedule.
-    <strong style="color:var(--warn)">Force Cert Issue</strong> and <strong style="color:var(--warn)">Force Upload</strong>
-    are manual overrides — only use them when troubleshooting a failed renewal or upload.
+    The <strong style="color:var(--warn)">Manual</strong> menu holds overrides (Force Cert Issue, Force Upload) —
+    only use them when troubleshooting a failed renewal or upload.
   </p>
   <div class="card" style="overflow-x:auto">
     <table class="settings-table" style="min-width:55rem">
@@ -3747,6 +3757,11 @@ def _profile_form_page(profile_id: str, values: dict, error: str = "",
         f"return confirm('Save changes to this profile? It updates all {len(members)} target(s) that share it.')"
         if members else "return true"
     )
+    rename_confirm = _confirm_attr(
+        f"Rename certificate profile '{profile_id}' for all {len(members)} target(s)?\n\n"
+        "The certificate directory on disk is renamed too \u2014 "
+        "already-issued certificates are kept, not reissued."
+    )
     body = f"""
 <div class="app">
   <div class="page-hdr">
@@ -3765,7 +3780,7 @@ def _profile_form_page(profile_id: str, values: dict, error: str = "",
   <div class="card" style="margin-bottom:1rem">
     <div class="form-section-title">Rename Profile</div>
     <form method="POST" action="/settings/profiles/{_esc(profile_id)}/rename"
-          onsubmit="return confirm('Rename certificate profile \'{_esc(profile_id)}\' for all {len(members)} target(s)?\n\nThe certificate directory on disk is renamed too — already-issued certificates are kept, not reissued.')"
+          onsubmit="{rename_confirm}"
           style="display:flex;gap:0.6rem;align-items:flex-end;flex-wrap:wrap">
       <div class="field" style="margin-bottom:0;flex:1;min-width:16rem">
         <label>Certificate Profile ID</label>
